@@ -1,24 +1,57 @@
 # heroprotocol
 
-A Rust port of Blizzard's [heroprotocol](https://github.com/Blizzard/heroprotocol), the reference decoder for Heroes of the Storm replay files. It reads the MPQ archive, picks the protocol tables for the replay's base build, and decodes the header, the game details, the lobby init data, the attributes and the three event streams.
+Read a Heroes of the Storm replay and get back what happened in the match: the map and the players, every unit that spawned or died, every hero pick, every chat line, every click.
 
-390 game builds are supported, from 29406 to 96477. The MPQ reader is a port of [mpyq](https://github.com/eagleflo/mpyq).
+This is a Rust port of [Blizzard's heroprotocol](https://github.com/Blizzard/heroprotocol), the reference python decoder. It prints the same text, from one binary, with no python installed.
 
-## Command line
+## Try it
 
 ```
 cargo build --release
-./target/release/heroprotocol --details --trackerevents game.StormReplay
+./target/release/heroprotocol --trackerevents game.StormReplay | head -12
 ```
 
-Flags match the original CLI: `--header`, `--details`, `--initdata`, `--gameevents`, `--messageevents`, `--trackerevents`, `--attributeevents`, `--stats`, `--json`.
+```
+{'_bits': 384,
+ '_event': 'NNet.Replay.Tracker.SUnitBornEvent',
+ '_eventid': 1,
+ '_gameloop': 0,
+ 'm_controlPlayerId': 12,
+ 'm_unitTagIndex': 0,
+ 'm_unitTagRecycle': 1,
+ 'm_unitTypeName': b'TownCannonTowerL3',
+ 'm_upkeepPlayerId': 12,
+ 'm_x': 182,
+ 'm_y': 122}
+```
 
-Without `--json` the output is the same text python's `pprint.pprint(value, width=120)` writes, so existing diffs and tools keep working. With `--json` each record is one JSON object per line.
+Add `--json` and each record becomes one line, ready for `jq`:
 
-## Library
+```
+{"m_unitTagIndex": 123, "m_killerPlayerId": 0, "m_x": 210, "m_y": 135, "_event": "NNet.Replay.Tracker.SUnitDiedEvent", "_gameloop": 2, "_bits": 272}
+```
+
+## What is in a replay
+
+| flag | what it prints |
+| --- | --- |
+| `--header` | game version and match length |
+| `--details` | map, players, heroes, who won |
+| `--initdata` | the lobby as it stood before the first tick |
+| `--attributeevents` | game mode and the rest of the lobby settings |
+| `--trackerevents` | spawns, deaths, hero picks and bans, score |
+| `--gameevents` | every input every player made |
+| `--messageevents` | chat and pings |
+| `--stats` | how many events of each kind, and how many bytes, on stderr |
+
+Every event carries `_gameloop`, the game tick it happened on. The game runs 16 ticks per second, so tick 17310 is minute 18. Events also carry `_bits`, the size of the record in the stream.
+
+Without `--json` the output is what python's `pprint(value, width=120)` writes, so scripts built on the original keep working.
+
+## Use it as a library
 
 ```rust
-use heroprotocol::{Replay, Value};
+use heroprotocol::Replay;
 
 let replay = Replay::open("game.StormReplay")?;
 println!("build {}", replay.base_build());
@@ -29,46 +62,24 @@ for event in replay.tracker_events()? {
 }
 ```
 
-`Value` is the decoded tree: `Null`, `Bool`, `Int`, `Real`, `Blob`, `Str`, `BitArray`, `Array` and `Struct`. A `Struct` keeps its fields in decoding order, and `Value::get` looks one up by name.
+A decoded record is a `Value`: `Null`, `Bool`, `Int`, `Real`, `Blob`, `Str`, `BitArray`, `Array` or `Struct`. Fields keep the order the decoder read them, `value.get("m_x")` looks one up, and `to_json` prints it.
 
-For a stream the crate does not model, use the protocol tables directly:
+To decode bytes you got some other way, take the tables for a build and call them directly:
 
 ```rust
 let protocol = heroprotocol::build(59239).unwrap();
-let header = protocol.decode_replay_header(&user_data_content)?;
+let header = protocol.decode_replay_header(&user_data)?;
 ```
 
-## Layout
+## Which builds work
 
-| path | holds |
-| --- | --- |
-| `src/decoder.rs` | the bit reader and both instance decoders, bit-packed and versioned |
-| `src/protocol.rs` | the table types, the decoding entry points and the event stream |
-| `src/mpq.rs` | the MPQ archive reader |
-| `src/value.rs` | the decoded value tree and its JSON output |
-| `src/pprint.rs` | the python-compatible text output |
-| `src/versions/` | generated tables, one module per distinct protocol |
-| `tools/gen_protocols.py` | the generator that writes `src/versions/` |
+All 390 that Blizzard publishes, from 29406 to 96477. A replay names its build in the header, and the crate picks the tables for it.
 
-The 390 build files of the original hold only 32 distinct tables, so builds that share a table share a generated module.
-
-To follow a new game build, drop the new `protocolNNNNN.py` into a checkout of the original and regenerate:
+Those 390 build files hold only 32 distinct tables, so `src/versions/` keeps one generated module per distinct table. Everything else in `src/` is hand written. When a new build ships, put its `protocolNNNNN.py` in a checkout of the original and run:
 
 ```
 python3 tools/gen_protocols.py path/to/heroprotocol/versions src/versions
 ```
-
-## Differences from the original
-
-The decoded values are identical. The port fixes the paths that raise an exception in the python original under python 3, and it prints one value differently.
-
-- `_real32` and `_real64` in the bit-packed decoder read their bytes as bytes, so floats decode instead of raising `TypeError`.
-- `_bitarray` and `_skip_instance` in the versioned decoder use integer division for the byte count, instead of passing a float to a slice.
-- `--json` writes blob bytes as latin-1 text, so a stream that holds any blob prints instead of raising `TypeError` on the first one.
-- A bit array prints as `(length, integer)` from both decoders. The python versioned decoder prints `(length, bytes)` there.
-- A length field that claims more data than the buffer holds is an error rather than a huge allocation.
-
-The output of `--header`, `--details`, `--initdata`, `--attributeevents`, `--gameevents`, `--messageevents`, `--trackerevents` and `--stats` is byte for byte the same as the original on a replay of build 59239, both with and without `--json` where python survives.
 
 ## Tests
 
@@ -77,8 +88,16 @@ cargo test
 HEROPROTOCOL_TEST_REPLAY=game.StormReplay cargo test
 ```
 
-The unit tests cover both decoders, the MPQ hashing, the JSON and the text output. With `HEROPROTOCOL_TEST_REPLAY` set, the end to end test decodes every stream of a real replay.
+The tests cover both decoders, the MPQ archive hashing, and both output formats. Point `HEROPROTOCOL_TEST_REPLAY` at a real file and the end to end test decodes every stream of it.
+
+## Differences from the python original
+
+The decoded values are the same, and every output matches the original byte for byte on a build 59239 replay.
+
+Four paths raise an exception in the python original under python 3, and work here: floats in the bit-packed decoder, bit arrays and skipped fields in the versioned decoder, and `--json` on any record that holds a blob, which the port writes as latin-1 text.
+
+Two things print or behave differently on purpose. A bit array prints as `(length, integer)` from both decoders, where python's versioned decoder prints bytes. A length field that claims more data than the file holds is an error here, not a huge allocation.
 
 ## License
 
-MIT, from Blizzard Entertainment. See `LICENSE` for the original terms and `NOTICE` for the mpyq terms.
+MIT, for this port and for the code it is a port of. See `LICENSE`, and `NOTICE` for the terms of [mpyq](https://github.com/eagleflo/mpyq), which `src/mpq.rs` comes from.

@@ -128,6 +128,14 @@ fn main() {
         exit(1);
     });
 
+    if replay.protocol_build() < replay.base_build() {
+        eprintln!(
+            "warning: no tables for base build {}, reading with {}",
+            replay.base_build(),
+            replay.protocol_build()
+        );
+    }
+
     let mut logger = Logger {
         out: BufWriter::new(io::stdout().lock()),
         json: args.json,

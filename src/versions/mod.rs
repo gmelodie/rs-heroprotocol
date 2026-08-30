@@ -434,6 +434,16 @@ pub fn build(base_build: u32) -> Option<&'static Protocol> {
     Some(BUILDS[i].1)
 }
 
+/// The build whose tables a replay is read with: itself, or the newest older one.
+pub fn build_or_older(base_build: u32) -> Option<(u32, &'static Protocol)> {
+    let i = BUILDS.partition_point(|&(b, _)| b <= base_build);
+    if i == 0 {
+        return None;
+    }
+
+    Some(BUILDS[i - 1])
+}
+
 /// The tables of the newest known build. Any build decodes the replay header.
 pub fn latest() -> &'static Protocol {
     BUILDS[BUILDS.len() - 1].1

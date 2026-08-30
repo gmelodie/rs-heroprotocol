@@ -13,12 +13,13 @@ use std::cell::OnceCell;
 pub use error::{Error, Result};
 pub use protocol::{EventStream, Protocol};
 pub use value::{Key, Value};
-pub use versions::{build, latest};
+pub use versions::{build, build_or_older, latest};
 
 /// A replay file: its archive, its header and the protocol its build needs.
 pub struct Replay {
     archive: mpq::Archive,
     protocol: &'static Protocol,
+    protocol_build: u32,
     header: Value,
     game: OnceCell<Vec<u8>>,
     message: OnceCell<Vec<u8>>,
@@ -41,12 +42,13 @@ impl Replay {
             .and_then(|v| v.get("m_baseBuild"))
             .and_then(Value::as_i64)
             .ok_or_else(|| Error::Corrupted("header has no m_baseBuild".into()))?;
-        let protocol = build(base_build as u32)
+        let (protocol_build, protocol) = build_or_older(base_build as u32)
             .ok_or_else(|| Error::Unsupported(format!("base build {base_build}")))?;
 
         Ok(Replay {
             archive,
             protocol,
+            protocol_build,
             header,
             game: OnceCell::new(),
             message: OnceCell::new(),
@@ -64,6 +66,11 @@ impl Replay {
 
     pub fn header(&self) -> &Value {
         &self.header
+    }
+
+    /// The build the tables come from, below `base_build` for an unpublished build.
+    pub fn protocol_build(&self) -> u32 {
+        self.protocol_build
     }
 
     pub fn base_build(&self) -> u32 {
