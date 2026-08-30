@@ -1,0 +1,13 @@
+[package]
+name = "heroprotocol"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+description = "Decoder for Heroes of the Storm replay files, a port of Blizzard's heroprotocol"
+keywords = ["heroes-of-the-storm", "replay", "mpq", "blizzard"]
+categories = ["parser-implementations"]
+
+[dependencies]
+bzip2 = "0.6.1"
+flate2 = "1"
