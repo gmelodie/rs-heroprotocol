@@ -141,7 +141,11 @@ impl Archive {
 
     /// A multi-sector file: each sector is compressed on its own and they concatenate.
     fn read_sectors(&self, block: &BlockEntry, data: &[u8]) -> Result<Vec<u8>> {
-        let sector_size = 512usize << self.header.sector_size_shift;
+        let shift = self.header.sector_size_shift;
+        if shift > 23 {
+            return Err(Error::Corrupted(format!("sector size shift {shift}")));
+        }
+        let sector_size = 512usize << shift;
         let crc = block.flags & FILE_SECTOR_CRC != 0;
         let sectors = block.size as usize / sector_size + 1 + usize::from(crc);
 
@@ -339,6 +343,30 @@ mod tests {
     #[test]
     fn hashing_ignores_case() {
         assert_eq!(hash("replay.details", HashType::A), hash("REPLAY.DETAILS", HashType::A));
+    }
+
+    /// A shift of 55 makes `512 << shift` zero, and the file size divides by it.
+    #[test]
+    fn an_absurd_sector_size_is_an_error() {
+        let archive = Archive {
+            data: vec![0; 4096],
+            offset: 0,
+            header: Header {
+                header_size: 32,
+                archive_size: 4096,
+                format_version: 0,
+                sector_size_shift: 55,
+                hash_table_offset: 0,
+                block_table_offset: 0,
+                hash_table_entries: 0,
+                block_table_entries: 0,
+            },
+            user_data: None,
+            hash_table: Vec::new(),
+            block_table: Vec::new(),
+        };
+        let block = BlockEntry { offset: 0, archived_size: 100, size: 100, flags: FILE_EXISTS };
+        assert!(archive.read_sectors(&block, &[0; 100]).is_err());
     }
 
     #[test]

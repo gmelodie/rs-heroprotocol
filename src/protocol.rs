@@ -127,11 +127,6 @@ impl Protocol {
     pub fn decode_replay_initdata(&self, data: &[u8]) -> Result<Value> {
         Decoder::bit_packed(data, self.typeinfos).instance(self.replay_initdata_typeid)
     }
-
-    /// Game attributes, from `replay.attributes.events`.
-    pub fn decode_replay_attributes_events(&self, data: &[u8]) -> Result<Value> {
-        decode_replay_attributes_events(data)
-    }
 }
 
 /// Game attributes, from `replay.attributes.events`. The layout has no protocol tables.
@@ -245,8 +240,7 @@ impl<'a> EventStream<'a> {
             .find(|t| t.eventid == eventid)
             .ok_or_else(|| Error::Corrupted(format!("eventid {eventid}")))?;
 
-        let mut event = self.decoder.instance(event_type.typeid)?;
-        let Some(fields) = event.fields_mut() else {
+        let Value::Struct(mut fields) = self.decoder.instance(event_type.typeid)? else {
             return Err(Error::Corrupted(format!("event {} is not a struct", event_type.name)));
         };
         fields.push((Key::Name("_event"), Value::Str(event_type.name)));
@@ -258,9 +252,9 @@ impl<'a> EventStream<'a> {
 
         self.decoder.byte_align();
         let bits = (self.decoder.used_bits() - start_bits) as i128;
-        event.fields_mut().unwrap().push((Key::Name("_bits"), Value::Int(bits)));
+        fields.push((Key::Name("_bits"), Value::Int(bits)));
 
-        Ok(event)
+        Ok(Value::Struct(fields))
     }
 }
 
@@ -291,7 +285,7 @@ fn varuint32_value(value: &Value) -> i128 {
 }
 
 pub fn unit_tag(index: u32, recycle: u32) -> u32 {
-    (index << 18) + recycle
+    (index << 18).wrapping_add(recycle)
 }
 
 pub fn unit_tag_index(tag: u32) -> u32 {

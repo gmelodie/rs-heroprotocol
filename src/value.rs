@@ -92,11 +92,6 @@ impl Value {
         true
     }
 
-    #[must_use]
-    pub fn insert_name(&mut self, name: &'static str, value: Value) -> bool {
-        self.insert(Key::Name(name), value)
-    }
-
     pub fn to_json(&self) -> String {
         let mut out = String::new();
         self.write_json(&mut out);
